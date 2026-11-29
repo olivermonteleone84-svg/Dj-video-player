@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DJ Auto Music Video Player</title>
+  <style>
+    body {
+      margin: 0;
+      background: #000;
+      color: #fff;
+      font-family: sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    #controls {
+      padding: 12px;
+      background: #111;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+    }
+    button {
+      padding: 10px 18px;
+      font-size: 16px;
+      background: #1db954;
+      color: #000;
+      border: none;
+      border-radius: 6px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    #player-container {
+      flex: 1;
+      width: 100%;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <button id="startBtn">Start Listening</button>
+    <div id="status">Ready — Tap Start</div>
+  </div>
+  <div id="player-container">
+    <iframe id="ytPlayer" allow="autoplay; fullscreen"></iframe>
+  </div>
+
+  <script>
+    const AUDD_API_KEY = "YOUR_AUDD_API_KEY";
+    const YOUTUBE_API_KEY = "YOUR_YOUTUBE_API_KEY";
+
+    let currentTrack = "";
+    let isListening = false;
+    const statusEl = document.getElementById("status");
+    const ytPlayer = document.getElementById("ytPlayer");
+
+    document.getElementById("startBtn").addEventListener("click", async () => {
+      if (isListening) return;
+      isListening = true;
+      statusEl.textContent = "Requesting microphone...";
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        statusEl.textContent = "Listening to DJ mix...";
+        recordAndIdentify(stream);
+      } catch (err) {
+        statusEl.textContent = "Mic error: " + err.message;
+      }
+    });
+
+    function recordAndIdentify(stream) {
+      const recorder = new MediaRecorder(stream);
+      let chunks = [];
+
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+
+      recorder.onstop = async () => {
+        const blob = new Blob(chunks, { type: "audio/webm" });
+        await identifySong(blob);
+        // Wait 8 seconds before listening again so we don't burn API credits
+        setTimeout(() => recordAndIdentify(stream), 8000);
+      };
+
+      recorder.start();
+      // Record a 6-second snippet
+      setTimeout(() => recorder.stop(), 6000);
+    }
+
+    async function identifySong(audioBlob) {
+      statusEl.textContent = "Identifying track...";
+      const formData = new FormData();
+      formData.append("api_token", AUDD_API_KEY);
+      formData.append("file", audioBlob);
+
+      try {
+        const res = await fetch("https://audd.io", {
+          method: "POST",
+          body: formData,
+        });
+        const data = await res.json();
+
+        if (data.result && data.result.title) {
+          const trackName = `${data.result.artist} - ${data.result.title}`;
+          statusEl.textContent = `Playing: ${trackName}`;
+
+          if (trackName !== currentTrack) {
+            currentTrack = trackName;
+            await playMusicVideo(trackName);
+          }
+        } else {
+          statusEl.textContent = "No clear match (mid-mix?) — listening...";
+        }
+      } catch (err) {
+        statusEl.textContent = "Recognition error";
+      }
+    }
+
+    async function playMusicVideo(query) {
+      const searchUrl = `https://googleapis.com{encodeURIComponent(
+        query + " official music video"
+      )}&type=video&maxResults=1&key=${YOUTUBE_API_KEY}`;
+
+      const res = await fetch(searchUrl);
+      const data = await res.json();
+
+      if (data.items && data.items.length > 0) {
+        const videoId = data.items[0].id.videoId;
+        // Mute=1 is required by mobile browsers so autoplay works without blocking
+        ytPlayer.src = `https://youtube.com{videoId}?autoplay=1&mute=1&controls=0`;
+      }
+    }
+  </script>
+</body>
+</html>
