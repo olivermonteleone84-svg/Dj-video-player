@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DJ Auto Music Video Player</title>
+  <style>
+    body {
+      margin: 0;
+      background: #000;
+      color: #fff;
+      font-family: sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    #controls {
+      padding: 12px;
+      background: #111;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+    }
+    button {
+      padding: 10px 18px;
+      font-size: 16px;
+      background: #1db954;
+      color: #000;
+      border: none;
+      border-radius: 6px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    #status {
+      font-size: 13px;
+      margin-left: 12px;
+      text-align: right;
+      max-width: 60%;
+    }
+    #player-container {
+      flex: 1;
+      width: 100%;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <button id="startBtn">Start Listening</button>
+    <div id="status">Ready — Tap Start</div>
+  </div>
+  <div id="player-container">
+    <iframe id="ytPlayer" allow="autoplay; fullscreen; encrypted-media"></iframe>
+  </div>
+
+  <script>
+    const AUDD_API_KEY = "6fda721d05835d1bb04c0ff63d010b95";
+    const YOUTUBE_API_KEY = "AIzaSyApVcr-wjmX-tOn9UkeacwJLC79zugHKxU";
+
+    let currentTrack = "";
+    let isListening = false;
+    const statusEl = document.getElementById("status");
+    const ytPlayer = document.getElementById("ytPlayer");
+
+    document.getElementById("startBtn").addEventListener("click", async () => {
+      if (isListening) return;
+      isListening = true;
+      statusEl.textContent = "Requesting mic...";
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        statusEl.textContent = "Listening to DJ mix...";
+        recordAndIdentify(stream);
+      } catch (err) {
+        statusEl.textContent = "Mic error: " + err.message;
+        isListening = false;
+      }
+    });
+
+    function recordAndIdentify(stream) {
+      const mimeType = MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "audio/webm";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      let chunks = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        const blob = new Blob(chunks, { type: mimeType });
+        await identifySong(blob);
+        setTimeout(() => recordAndIdentify(stream), 15000);
+      };
+
+      recorder.start();
+      setTimeout(() => recorder.stop(), 6000);
+    }
+
+    function blobToBase64(blob) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result.split(",")[1]);
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function identifySong(audioBlob) {
+      statusEl.textContent = "Identifying track...";
+      try {
+        const base64Audio = await blobToBase64(audioBlob);
+        const body = new URLSearchParams();
+        body.append("api_token", AUDD_API_KEY);
+        body.append("audio", base64Audio);
+
+        const proxyUrl = "https://corsproxy.io?" + encodeURIComponent("https://audd.io");
+        const res = await fetch(proxyUrl, {
+          method: "POST",
+          body: body,
+        });
+        const data = await res.json();
+
+        if (data.status === "error") {
+          statusEl.textContent = "AudD: " + (data.error?.error_message || "API error");
+          return;
+        }
+
+        if (data.result && data.result.title) {
+          const trackName = `${data.result.artist} - ${data.result.title}`;
+          statusEl.textContent = `Playing: ${trackName}`;
+
+          if (trackName !== currentTrack) {
+            currentTrack = trackName;
+            await playMusicVideo(trackName);
+          }
+        } else {
+          statusEl.textContent = "Listening for next song...";
+        }
+      } catch (err) {
+        statusEl.textContent = "Error: " + err.message;
+      }
+    }
+
+    async function playMusicVideo(query) {
+      const searchUrl = `https://googleapis.com{encodeURIComponent(
+        query + " official music video"
+      )}&type=video&videoEmbeddable=true&maxResults=1&key=${YOUTUBE_API_KEY}`;
+
+      const res = await fetch(searchUrl);
+      const data = await res.json();
+
+      if (data.items && data.items.length > 0) {
+        const videoId = data.items[0].id.videoId;
+        ytPlayer.src = `https://youtube.com{videoId}?autoplay=1&mute=1&controls=0&playsinline=1`;
+      } else if (data.error) {
+        statusEl.textContent = "YouTube: " + data.error.message;
+      }
+    }
+  </script>
+</body>
+</html>
